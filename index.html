@@ -1,0 +1,1037 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Conductor — multi-AI orchestration &amp; acceptance workbench</title>
+<meta name="description" content="A local-first, zero-backend workbench for orchestrating multiple AI assistants: spec once, dispatch prompts, collect outputs, compare, accept, publish.">
+<script>
+  // Apply the saved theme before first paint to avoid a flash.
+  (function () {
+    try {
+      var pref = localStorage.getItem('conductor-theme-v1') || 'system';
+      var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.themePref = pref;
+    } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  })();
+</script>
+<style>
+  :root {
+    --radius: 20px;
+    --radius-sm: 12px;
+    --space: 8px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    /* Light theme */
+    --bg: #eef1f8;
+    --text: #17203a;
+    --muted: #4a5570;
+    --glass: rgba(255, 255, 255, 0.58);
+    --glass-strong: rgba(255, 255, 255, 0.78);
+    --glass-border: rgba(255, 255, 255, 0.75);
+    --field: rgba(255, 255, 255, 0.72);
+    --field-border: rgba(23, 32, 58, 0.18);
+    --accent: #2456d6;
+    --accent-text: #ffffff;
+    --accent-soft: rgba(36, 86, 214, 0.12);
+    --warn-bg: rgba(214, 120, 20, 0.14);
+    --warn-text: #8a4a05;
+    --warn-border: rgba(214, 120, 20, 0.45);
+    --ok-bg: rgba(22, 145, 84, 0.14);
+    --ok-text: #0c5c34;
+    --ok-border: rgba(22, 145, 84, 0.45);
+    --shadow: 0 12px 40px rgba(31, 45, 90, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    --blob-a: rgba(96, 140, 255, 0.55);
+    --blob-b: rgba(64, 210, 200, 0.45);
+    --blob-c: rgba(255, 170, 220, 0.45);
+  }
+  [data-theme="dark"] {
+    --bg: #0b0f1e;
+    --text: #eef1fb;
+    --muted: #aab4d0;
+    --glass: rgba(28, 34, 58, 0.55);
+    --glass-strong: rgba(32, 39, 66, 0.78);
+    --glass-border: rgba(255, 255, 255, 0.16);
+    --field: rgba(13, 17, 34, 0.6);
+    --field-border: rgba(255, 255, 255, 0.22);
+    --accent: #6f9bff;
+    --accent-text: #0b1226;
+    --accent-soft: rgba(111, 155, 255, 0.18);
+    --warn-bg: rgba(255, 170, 60, 0.16);
+    --warn-text: #ffcf99;
+    --warn-border: rgba(255, 170, 60, 0.5);
+    --ok-bg: rgba(70, 220, 150, 0.14);
+    --ok-text: #9be8c4;
+    --ok-border: rgba(70, 220, 150, 0.45);
+    --shadow: 0 12px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    --blob-a: rgba(60, 100, 255, 0.5);
+    --blob-b: rgba(20, 170, 170, 0.4);
+    --blob-c: rgba(180, 80, 200, 0.4);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  .blobs { position: fixed; inset: 0; overflow: hidden; z-index: -1; pointer-events: none; }
+  .blobs span { position: absolute; border-radius: 50%; filter: blur(70px); }
+  .blobs span:nth-child(1) { width: 52vw; height: 52vw; left: -14vw; top: -18vw; background: var(--blob-a); }
+  .blobs span:nth-child(2) { width: 44vw; height: 44vw; right: -12vw; top: 8vh; background: var(--blob-b); }
+  .blobs span:nth-child(3) { width: 40vw; height: 40vw; left: 26vw; bottom: -22vw; background: var(--blob-c); }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: calc(var(--space) * 3) calc(var(--space) * 2) calc(var(--space) * 6); }
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+  }
+  header.glass {
+    display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space) * 2);
+    padding: calc(var(--space) * 2.5) calc(var(--space) * 3);
+  }
+  .brand { display: flex; align-items: center; gap: calc(var(--space) * 1.5); flex: 1 1 260px; min-width: 0; }
+  .brand svg { flex: none; }
+  .brand h1 { font-size: 1.45rem; margin: 0; letter-spacing: -0.02em; }
+  .brand p { margin: 0; color: var(--muted); font-size: 0.92rem; }
+  .header-actions { display: flex; gap: var(--space); flex-wrap: wrap; }
+
+  button, .btn {
+    font: inherit; font-weight: 600; cursor: pointer;
+    min-height: 44px; padding: 10px 18px;
+    border-radius: 999px; border: 1px solid var(--field-border);
+    background: var(--glass-strong); color: var(--text);
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+    text-decoration: none;
+  }
+  button:hover:not(:disabled), .btn:hover { transform: translateY(-1px); }
+  button:active:not(:disabled) { transform: translateY(0); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: transparent; color: var(--accent-text); }
+  button.ghost { background: transparent; }
+  button.small { min-height: 44px; padding: 8px 14px; font-size: 0.92rem; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  nav.tabs {
+    display: flex; gap: 4px; margin: calc(var(--space) * 2) 0;
+    padding: 6px; overflow-x: auto; scrollbar-width: none;
+  }
+  nav.tabs::-webkit-scrollbar { display: none; }
+  nav.tabs button {
+    flex: 1 0 auto; border: none; background: transparent; color: var(--muted);
+    min-height: 48px; padding: 10px 16px; border-radius: 999px; white-space: nowrap;
+  }
+  nav.tabs button[aria-selected="true"] {
+    background: var(--glass-strong); color: var(--text);
+    box-shadow: 0 4px 16px rgba(31, 45, 90, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  }
+  nav.tabs .step {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 50%; font-size: 0.78rem;
+    background: var(--accent-soft); color: var(--accent); font-weight: 700;
+  }
+  [data-theme="dark"] nav.tabs .step { color: var(--text); }
+
+  section.panel { padding: calc(var(--space) * 3); }
+  section.panel[hidden] { display: none; }
+  section.panel h2 { margin: 0 0 4px; font-size: 1.3rem; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 calc(var(--space) * 3); max-width: 68ch; }
+
+  label.field { display: block; margin-bottom: calc(var(--space) * 2); font-weight: 600; }
+  label.field .hint { display: block; font-weight: 400; color: var(--muted); font-size: 0.88rem; margin: 2px 0 6px; }
+  input[type="text"], input[type="url"], textarea, select {
+    width: 100%; font: inherit; color: var(--text);
+    background: var(--field); border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm); padding: 12px 14px; min-height: 44px;
+  }
+  textarea { min-height: 96px; resize: vertical; }
+  textarea.mono, pre.mono { font-family: var(--font-mono); font-size: 0.88rem; line-height: 1.5; }
+  .agent-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: var(--space); margin-bottom: var(--space); align-items: stretch; }
+  .agent-row button { border-radius: var(--radius-sm); }
+  .row-actions { display: flex; flex-wrap: wrap; gap: var(--space); margin-top: calc(var(--space) * 2); }
+  .status { min-height: 1.5em; margin-top: calc(var(--space) * 1.5); color: var(--muted); font-size: 0.94rem; }
+  .status.error { color: var(--warn-text); font-weight: 600; }
+
+  .empty {
+    text-align: center; padding: calc(var(--space) * 5) calc(var(--space) * 3);
+    border: 1.5px dashed var(--field-border); border-radius: var(--radius);
+    color: var(--muted);
+  }
+  .empty strong { display: block; color: var(--text); font-size: 1.05rem; margin-bottom: 6px; }
+  .empty .row-actions { justify-content: center; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: calc(var(--space) * 2); }
+  .card {
+    background: var(--glass-strong); border: 1px solid var(--glass-border);
+    border-radius: var(--radius); padding: calc(var(--space) * 2.5);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    display: flex; flex-direction: column; gap: calc(var(--space) * 1.5);
+    min-width: 0;
+  }
+  .card h3 { margin: 0; font-size: 1.08rem; }
+  .card .role { color: var(--muted); margin: -6px 0 0; font-size: 0.92rem; }
+  .card textarea { flex: 1; min-height: 220px; }
+  .card .content { white-space: pre-wrap; word-break: break-word; margin: 0; font-size: 0.95rem; }
+  .meta { color: var(--muted); font-size: 0.86rem; word-break: break-all; }
+  .meta a { color: var(--accent); }
+  .card.collision { border-color: var(--warn-border); box-shadow: 0 0 0 2px var(--warn-border), var(--shadow); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+    padding: 4px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 700;
+    background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border);
+  }
+  .badge.ok { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-border); }
+
+  .checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space); }
+  .checklist label {
+    display: flex; align-items: center; gap: calc(var(--space) * 1.5);
+    min-height: 52px; padding: 10px 16px; cursor: pointer;
+    background: var(--glass-strong); border: 1px solid var(--glass-border);
+    border-radius: var(--radius-sm); font-weight: 500;
+  }
+  .checklist input[type="checkbox"] { width: 24px; height: 24px; flex: none; accent-color: var(--accent); cursor: pointer; }
+  .checklist .builtin-tag { margin-left: auto; flex: none; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  .gate {
+    margin-top: calc(var(--space) * 2.5); padding: calc(var(--space) * 2) calc(var(--space) * 2.5);
+    border-radius: var(--radius-sm); border: 1px solid var(--field-border);
+    display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space) * 2);
+  }
+  .gate.ready { background: var(--ok-bg); border-color: var(--ok-border); }
+  .gate p { margin: 0; flex: 1 1 240px; }
+  .gate .ready-title { font-weight: 800; color: var(--ok-text); }
+
+  pre.report {
+    white-space: pre-wrap; word-break: break-word; margin: 0;
+    background: var(--field); border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm); padding: calc(var(--space) * 2.5);
+    max-height: 65vh; overflow: auto;
+  }
+  .collect-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: calc(var(--space) * 2); }
+  footer { text-align: center; color: var(--muted); font-size: 0.88rem; margin-top: calc(var(--space) * 3); }
+
+  @media (max-width: 640px) {
+    .wrap { padding: calc(var(--space) * 2) var(--space) calc(var(--space) * 5); }
+    section.panel { padding: calc(var(--space) * 2); }
+    .agent-row { grid-template-columns: 1fr auto; }
+    .agent-row input:nth-child(2) { grid-column: 1 / -1; order: 3; }
+    .collect-grid { grid-template-columns: 1fr; }
+    .brand h1 { font-size: 1.25rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<div class="blobs" aria-hidden="true"><span></span><span></span><span></span></div>
+<div class="wrap">
+  <header class="glass">
+    <div class="brand">
+      <svg width="40" height="40" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+        <circle cx="24" cy="10" r="5" fill="currentColor" opacity="0.9"/>
+        <circle cx="9" cy="36" r="5" fill="currentColor" opacity="0.55"/>
+        <circle cx="24" cy="39" r="5" fill="currentColor" opacity="0.75"/>
+        <circle cx="39" cy="36" r="5" fill="currentColor" opacity="0.55"/>
+        <path d="M21 14 12 32M24 15v19M27 14l9 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity="0.6"/>
+      </svg>
+      <div>
+        <h1>Conductor</h1>
+        <p>One spec. Many AIs. Acceptance before publish.</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button type="button" id="theme-btn" aria-label="Cycle theme: system, light, dark"></button>
+      <button type="button" id="reset-btn" class="ghost">Reset</button>
+    </div>
+  </header>
+
+  <nav class="tabs glass" role="tablist" aria-label="Workflow steps" id="tabs"></nav>
+
+  <main>
+    <section class="panel glass" id="panel-spec" role="tabpanel" aria-labelledby="tab-spec">
+      <h2>Spec</h2>
+      <p class="lede">Define the task once. Conductor turns it into a dispatch prompt per AI, then holds every output to the same acceptance criteria.</p>
+      <form id="spec-form" novalidate>
+        <label class="field">Title
+          <span class="hint">Short name for the task.</span>
+          <input type="text" id="spec-title" autocomplete="off" placeholder="e.g. Design a reading-room guide for a fictional library">
+        </label>
+        <label class="field">Goal
+          <span class="hint">What “done” looks like, in plain language.</span>
+          <textarea id="spec-goal" placeholder="Produce a one-page visitor guide that helps first-time visitors…"></textarea>
+        </label>
+        <label class="field">Constraints
+          <span class="hint">One per line.</span>
+          <textarea id="spec-constraints" placeholder="Fictional data only&#10;Fits on a single page"></textarea>
+        </label>
+        <label class="field">Acceptance criteria
+          <span class="hint">One per line. Each becomes a checklist item in the Accept tab.</span>
+          <textarea id="spec-acceptance" placeholder="Covers borrowing steps&#10;States opening hours"></textarea>
+        </label>
+        <div class="field" style="font-weight:600">Agents
+          <span class="hint" style="display:block;font-weight:400;color:var(--muted);font-size:0.88rem;margin:2px 0 6px">The AIs you will dispatch to — a name and the role each one plays.</span>
+          <div id="agent-rows"></div>
+          <button type="button" id="add-agent-btn" class="small">+ Add agent</button>
+        </div>
+        <div class="row-actions">
+          <button type="submit" class="primary">Save spec &amp; start run</button>
+          <button type="button" id="load-demo-btn">Load demo</button>
+        </div>
+        <p class="status" id="spec-status" role="status"></p>
+        <p class="hint" style="color:var(--muted);font-size:0.88rem">Saving a spec starts a fresh run (outputs and checklist reset). Everything is stored only in this browser.</p>
+      </form>
+    </section>
+
+    <section class="panel glass" id="panel-dispatch" role="tabpanel" aria-labelledby="tab-dispatch" hidden>
+      <h2>Dispatch</h2>
+      <p class="lede">One copy-ready prompt per agent. Paste each into that AI’s chat; they all get the same goal, constraints, and acceptance criteria, with their own role.</p>
+      <div id="dispatch-body"></div>
+    </section>
+
+    <section class="panel glass" id="panel-collect" role="tabpanel" aria-labelledby="tab-collect" hidden>
+      <h2>Collect</h2>
+      <p class="lede">Paste each AI’s reply back here. Every output keeps its agent, time, and source link as provenance.</p>
+      <div id="collect-body"></div>
+    </section>
+
+    <section class="panel glass" id="panel-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
+      <h2>Compare</h2>
+      <p class="lede">Outputs side by side. Near-identical pairs (token similarity ≥ 0.85) are flagged — two AIs may have produced the same work.</p>
+      <div id="compare-body"></div>
+    </section>
+
+    <section class="panel glass" id="panel-accept" role="tabpanel" aria-labelledby="tab-accept" hidden>
+      <h2>Accept</h2>
+      <p class="lede">Work the checklist honestly. Publish stays locked until every item — your criteria plus the built-in checks — is done.</p>
+      <div id="accept-body"></div>
+    </section>
+
+    <section class="panel glass" id="panel-report" role="tabpanel" aria-labelledby="tab-report" hidden>
+      <h2>Report</h2>
+      <p class="lede">The whole run as Markdown: spec, agents, outputs with provenance, collision warnings, checklist, and publish status.</p>
+      <div id="report-body"></div>
+    </section>
+  </main>
+
+  <footer>Local-first: no accounts, no server, no tracking. Your data never leaves this browser.</footer>
+</div>
+
+<script>
+'use strict';
+
+/* ============================================================
+   core logic mirrored from src/core.mjs
+   (pure functions; keep the two copies in sync manually)
+   ============================================================ */
+function normalizeText(text) {
+  return String(text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+function stableHash(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+function fingerprintOf(content) { return stableHash(normalizeText(content)); }
+function tokenize(content) {
+  const matches = normalizeText(content).match(/[a-z0-9]+|[㐀-鿿]/g);
+  return new Set(matches ?? []);
+}
+function jaccard(a, b) {
+  if (a.size === 0 && b.size === 0) return 1;
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  for (const token of a) { if (b.has(token)) intersection += 1; }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+function cleanStringList(value, field) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new TypeError(field + ' must be an array of strings');
+  return value.map((item) => String(item).trim()).filter((item) => item !== '');
+}
+function cleanAgents(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new TypeError('agents must be an array of {name, role} objects');
+  return value.map((agent, index) => {
+    const name = String(agent?.name ?? '').trim();
+    const role = String(agent?.role ?? '').trim();
+    if (name === '') throw new TypeError('agents[' + index + '].name must be a non-empty string');
+    return { name, role };
+  });
+}
+function createSpec({ title, goal, constraints = [], acceptance = [], agents = [], now } = {}) {
+  const cleanTitle = String(title ?? '').trim();
+  const cleanGoal = String(goal ?? '').trim();
+  if (cleanTitle === '') throw new TypeError('title must be a non-empty string');
+  if (cleanGoal === '') throw new TypeError('goal must be a non-empty string');
+  const createdAt = now ?? new Date().toISOString();
+  return {
+    id: 'spec-' + stableHash(cleanTitle + '\n' + cleanGoal + '\n' + createdAt),
+    title: cleanTitle,
+    goal: cleanGoal,
+    constraints: cleanStringList(constraints, 'constraints'),
+    acceptance: cleanStringList(acceptance, 'acceptance'),
+    agents: cleanAgents(agents),
+    createdAt,
+  };
+}
+function buildDispatchPrompt(spec, agent) {
+  if (!spec || typeof spec !== 'object') throw new TypeError('spec must be an object created by createSpec');
+  const name = String(agent?.name ?? '').trim();
+  const role = String(agent?.role ?? '').trim();
+  if (name === '') throw new TypeError('agent.name must be a non-empty string');
+  const constraintLines = spec.constraints.length > 0
+    ? spec.constraints.map((item, i) => (i + 1) + '. ' + item) : ['(none)'];
+  const acceptanceLines = spec.acceptance.length > 0
+    ? spec.acceptance.map((item, i) => (i + 1) + '. ' + item) : ['(none)'];
+  return [
+    '# Task: ' + spec.title, '',
+    'You are ' + name + (role ? ', acting as: ' + role : '') + '.',
+    'You are one of several AI assistants working on this task in parallel.',
+    'Work independently; do not assume what the others will produce.', '',
+    '## Goal', spec.goal, '',
+    '## Constraints', ...constraintLines, '',
+    '## Acceptance criteria', ...acceptanceLines, '',
+    '## Output format',
+    'Reply with exactly these four sections:', '',
+    '### 1. Summary',
+    'Two or three sentences describing what you produced and the key decisions.', '',
+    '### 2. Deliverable',
+    'The complete deliverable itself (code, text, design, or analysis), ready to use as-is.', '',
+    '### 3. Self-check',
+    'Go through every acceptance criterion above, one by one, and state for each',
+    'whether your deliverable meets it and how. Be honest about anything unmet.', '',
+    '### 4. Open questions',
+    'Anything ambiguous, assumed, or left for the human conductor to decide.',
+    'Write "None" if there is nothing.',
+  ].join('\n');
+}
+function addOutput(state, { agent, content, sourceUrl = '', at } = {}) {
+  if (!state || typeof state !== 'object' || !Array.isArray(state.outputs)) {
+    throw new TypeError('state must be an object created by createState');
+  }
+  const cleanAgent = String(agent ?? '').trim();
+  const cleanContent = String(content ?? '');
+  if (cleanAgent === '') throw new TypeError('agent must be a non-empty string');
+  if (cleanContent.trim() === '') throw new TypeError('content must be a non-empty string');
+  const output = {
+    id: 'out-' + (state.outputs.length + 1),
+    agent: cleanAgent,
+    content: cleanContent,
+    sourceUrl: String(sourceUrl ?? '').trim(),
+    at: at ?? null,
+    fingerprint: fingerprintOf(cleanContent),
+  };
+  return { ...state, outputs: [...state.outputs, output] };
+}
+function detectCollisions(outputs) {
+  if (!Array.isArray(outputs)) throw new TypeError('outputs must be an array');
+  const tokenSets = outputs.map((output) => tokenize(output?.content ?? ''));
+  const parent = outputs.map((_, i) => i);
+  const find = (i) => {
+    let root = i;
+    while (parent[root] !== root) root = parent[root];
+    while (parent[i] !== root) { const next = parent[i]; parent[i] = root; i = next; }
+    return root;
+  };
+  for (let i = 0; i < outputs.length; i += 1) {
+    for (let j = i + 1; j < outputs.length; j += 1) {
+      if (jaccard(tokenSets[i], tokenSets[j]) >= 0.85) parent[find(j)] = find(i);
+    }
+  }
+  const groups = new Map();
+  outputs.forEach((output, i) => {
+    const root = find(i);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(output.id);
+  });
+  return [...groups.values()].filter((group) => group.length >= 2);
+}
+const BUILTIN_CHECKS = [
+  { id: 'tests-pass', label: 'Tests pass (or deliverable verified by running it)' },
+  { id: 'privacy-scan', label: 'Privacy scan: no real names, emails, accounts, keys, or personal data' },
+  { id: 'format-check', label: 'Format check: deliverable renders / parses as intended' },
+];
+function createChecklist(spec) {
+  if (!spec || typeof spec !== 'object') throw new TypeError('spec must be an object created by createSpec');
+  const fromAcceptance = (spec.acceptance ?? []).map((label, i) => ({
+    id: 'acceptance-' + (i + 1), label: String(label), done: false, builtin: false,
+  }));
+  const builtins = BUILTIN_CHECKS.map((check) => ({ ...check, done: false, builtin: true }));
+  return [...fromAcceptance, ...builtins];
+}
+function toggleCheck(checklist, id, done) {
+  if (!Array.isArray(checklist)) throw new TypeError('checklist must be an array');
+  if (!checklist.some((item) => item.id === id)) throw new RangeError('unknown checklist id: ' + id);
+  return checklist.map((item) => (item.id === id ? { ...item, done: Boolean(done) } : item));
+}
+function publishGate(checklist) {
+  if (!Array.isArray(checklist)) throw new TypeError('checklist must be an array');
+  const missing = checklist.filter((item) => !item.done).map((item) => item.id);
+  return { ready: missing.length === 0, missing };
+}
+function createState(spec) {
+  if (!spec || typeof spec !== 'object') throw new TypeError('spec must be an object created by createSpec');
+  return { spec, outputs: [], checklist: createChecklist(spec), log: [] };
+}
+function appendLog(state, event, at) {
+  if (!state || typeof state !== 'object' || !Array.isArray(state.log)) {
+    throw new TypeError('state must be an object created by createState');
+  }
+  const cleanEvent = String(event ?? '').trim();
+  if (cleanEvent === '') throw new TypeError('event must be a non-empty string');
+  return { ...state, log: [...state.log, { event: cleanEvent, at: at ?? null }] };
+}
+function exportReport(state) {
+  if (!state || typeof state !== 'object' || !state.spec) {
+    throw new TypeError('state must be an object created by createState');
+  }
+  const spec = state.spec;
+  const outputs = state.outputs ?? [];
+  const checklist = state.checklist ?? [];
+  const log = state.log ?? [];
+  const collisions = detectCollisions(outputs);
+  const gate = publishGate(checklist);
+  const agentById = new Map(outputs.map((output) => [output.id, output.agent]));
+  const lines = ['# ' + spec.title, '', '## Goal', '', spec.goal, ''];
+  if (spec.constraints?.length) {
+    lines.push('## Constraints', '');
+    spec.constraints.forEach((item, i) => lines.push((i + 1) + '. ' + item));
+    lines.push('');
+  }
+  lines.push('## Agents', '');
+  if (spec.agents?.length) {
+    lines.push('| Agent | Role |', '| --- | --- |');
+    for (const agent of spec.agents) lines.push('| ' + agent.name + ' | ' + (agent.role || '—') + ' |');
+  } else {
+    lines.push('_No agents defined._');
+  }
+  lines.push('', '## Outputs', '');
+  if (outputs.length === 0) {
+    lines.push('_No outputs collected yet._', '');
+  } else {
+    for (const output of outputs) {
+      const when = output.at ? ' · ' + output.at : '';
+      const source = output.sourceUrl ? ' · [source](' + output.sourceUrl + ')' : '';
+      lines.push('### ' + output.agent + when + source, '');
+      lines.push('- id: `' + output.id + '`');
+      lines.push('- fingerprint: `' + (output.fingerprint ?? fingerprintOf(output.content ?? '')) + '`');
+      lines.push('');
+    }
+  }
+  lines.push('## Collision warnings', '');
+  if (collisions.length === 0) {
+    lines.push('No near-identical outputs detected.', '');
+  } else {
+    lines.push(
+      'Warning: the following outputs are near-identical (token similarity >= 0.85).',
+      'Two AIs may have produced the same work — review before publishing.', '',
+    );
+    for (const group of collisions) {
+      const members = group.map((id) => id + ' (' + (agentById.get(id) ?? 'unknown') + ')').join(', ');
+      lines.push('- Collision group: ' + members);
+    }
+    lines.push('');
+  }
+  lines.push('## Acceptance checklist', '');
+  if (checklist.length === 0) {
+    lines.push('_Checklist is empty._', '');
+  } else {
+    for (const item of checklist) {
+      lines.push('- ' + (item.done ? '✅' : '⬜') + ' ' + item.label + ' (`' + item.id + '`)');
+    }
+    lines.push('');
+  }
+  lines.push('## Publish status', '');
+  lines.push(gate.ready
+    ? 'Ready to publish: every checklist item is done.'
+    : 'Not ready to publish. Missing: ' + gate.missing.map((id) => '`' + id + '`').join(', ') + '.');
+  lines.push('');
+  if (log.length > 0) {
+    lines.push('## Provenance log', '');
+    for (const entry of log) lines.push('- ' + (entry.at ? entry.at + ' · ' : '') + entry.event);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+/* ================= end of mirrored core logic ================= */
+
+/* ---------------- App state & persistence ---------------- */
+const STORAGE_KEY = 'conductor-state-v1';
+const THEME_KEY = 'conductor-theme-v1';
+const TABS = [
+  { id: 'spec', label: 'Spec' },
+  { id: 'dispatch', label: 'Dispatch' },
+  { id: 'collect', label: 'Collect' },
+  { id: 'compare', label: 'Compare' },
+  { id: 'accept', label: 'Accept' },
+  { id: 'report', label: 'Report' },
+];
+
+let state = loadState();
+let activeTab = 'spec';
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.spec) return null;
+    return {
+      spec: parsed.spec,
+      outputs: Array.isArray(parsed.outputs) ? parsed.outputs : [],
+      checklist: Array.isArray(parsed.checklist) ? parsed.checklist : createChecklist(parsed.spec),
+      log: Array.isArray(parsed.log) ? parsed.log : [],
+    };
+  } catch (e) {
+    return null;
+  }
+}
+function persist() {
+  try {
+    if (state) localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    else localStorage.removeItem(STORAGE_KEY);
+  } catch (e) { /* storage unavailable (private mode etc.) — app still works in-memory */ }
+}
+function nowIso() { return new Date().toISOString(); }
+function esc(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+function formatTime(iso) {
+  if (!iso) return 'time not recorded';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? String(iso) : date.toLocaleString();
+}
+async function copyText(text, button) {
+  const original = button.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const scratch = document.createElement('textarea');
+    scratch.value = text;
+    scratch.style.position = 'fixed';
+    scratch.style.opacity = '0';
+    document.body.appendChild(scratch);
+    scratch.select();
+    document.execCommand('copy');
+    scratch.remove();
+  }
+  button.textContent = 'Copied';
+  setTimeout(() => { button.textContent = original; }, 1600);
+}
+
+/* ---------------- Theme ---------------- */
+const themeBtn = document.getElementById('theme-btn');
+function themePref() { return document.documentElement.dataset.themePref || 'system'; }
+function applyTheme(pref) {
+  const dark = pref === 'dark'
+    || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.themePref = pref;
+  themeBtn.textContent = 'Theme: ' + pref[0].toUpperCase() + pref.slice(1);
+  try { localStorage.setItem(THEME_KEY, pref); } catch (e) { /* ignore */ }
+}
+themeBtn.addEventListener('click', () => {
+  const order = ['system', 'light', 'dark'];
+  applyTheme(order[(order.indexOf(themePref()) + 1) % order.length]);
+});
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (themePref() === 'system') applyTheme('system');
+});
+applyTheme(themePref());
+
+/* ---------------- Tabs ---------------- */
+const tabsNav = document.getElementById('tabs');
+tabsNav.innerHTML = TABS.map((tab, i) =>
+  '<button type="button" role="tab" id="tab-' + tab.id + '" data-tab="' + tab.id + '"'
+  + ' aria-selected="' + (tab.id === activeTab) + '" aria-controls="panel-' + tab.id + '">'
+  + '<span class="step" aria-hidden="true">' + (i + 1) + '</span>' + tab.label + '</button>',
+).join('');
+function selectTab(id, focus) {
+  activeTab = id;
+  for (const tab of TABS) {
+    const button = document.getElementById('tab-' + tab.id);
+    button.setAttribute('aria-selected', String(tab.id === id));
+    document.getElementById('panel-' + tab.id).hidden = tab.id !== id;
+    if (focus && tab.id === id) button.focus();
+  }
+}
+tabsNav.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-tab]');
+  if (button) selectTab(button.dataset.tab, false);
+});
+tabsNav.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+  const index = TABS.findIndex((tab) => tab.id === activeTab);
+  const next = (index + (event.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
+  selectTab(TABS[next].id, true);
+});
+
+/* ---------------- Spec tab ---------------- */
+const specStatus = document.getElementById('spec-status');
+function agentRow(name, role) {
+  const row = document.createElement('div');
+  row.className = 'agent-row';
+  row.innerHTML =
+    '<input type="text" class="agent-name" placeholder="Agent name (e.g. Atlas)" value="' + esc(name) + '" aria-label="Agent name">'
+    + '<input type="text" class="agent-role" placeholder="Role (e.g. researcher)" value="' + esc(role) + '" aria-label="Agent role">'
+    + '<button type="button" class="small remove-agent" aria-label="Remove agent">Remove</button>';
+  row.querySelector('.remove-agent').addEventListener('click', () => {
+    row.remove();
+    if (!document.querySelector('#agent-rows .agent-row')) addAgentRow('', '');
+  });
+  return row;
+}
+function addAgentRow(name, role) {
+  document.getElementById('agent-rows').appendChild(agentRow(name, role));
+}
+document.getElementById('add-agent-btn').addEventListener('click', () => addAgentRow('', ''));
+
+function linesOf(id) {
+  return document.getElementById(id).value.split('\n').map((line) => line.trim()).filter(Boolean);
+}
+function fillSpecForm(spec) {
+  document.getElementById('spec-title').value = spec?.title ?? '';
+  document.getElementById('spec-goal').value = spec?.goal ?? '';
+  document.getElementById('spec-constraints').value = (spec?.constraints ?? []).join('\n');
+  document.getElementById('spec-acceptance').value = (spec?.acceptance ?? []).join('\n');
+  const rows = document.getElementById('agent-rows');
+  rows.innerHTML = '';
+  const agents = spec?.agents?.length ? spec.agents : [{ name: '', role: '' }];
+  for (const agent of agents) addAgentRow(agent.name, agent.role);
+}
+
+document.getElementById('spec-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const agents = [...document.querySelectorAll('#agent-rows .agent-row')]
+    .map((row) => ({
+      name: row.querySelector('.agent-name').value.trim(),
+      role: row.querySelector('.agent-role').value.trim(),
+    }))
+    .filter((agent) => agent.name !== '' || agent.role !== '');
+  try {
+    if (agents.length === 0) throw new TypeError('add at least one agent (name + role)');
+    const spec = createSpec({
+      title: document.getElementById('spec-title').value,
+      goal: document.getElementById('spec-goal').value,
+      constraints: linesOf('spec-constraints'),
+      acceptance: linesOf('spec-acceptance'),
+      agents,
+      now: nowIso(),
+    });
+    state = appendLog(createState(spec), 'spec saved: ' + spec.title, nowIso());
+    persist();
+    renderAll();
+    specStatus.className = 'status';
+    specStatus.textContent = 'Spec saved. Head to Dispatch to copy each agent’s prompt.';
+    selectTab('dispatch', false);
+  } catch (error) {
+    specStatus.className = 'status error';
+    specStatus.textContent = error.message;
+  }
+});
+
+/* Fictional demo: invented library, invented agents, invented outputs.
+   Two outputs are deliberately near-identical so Compare can flag them. */
+const DEMO = {
+  title: 'Design a reading-room guide for a fictional community library',
+  goal: 'Produce a one-page visitor guide for the Maple Street Community Library (a fictional place) that helps first-time visitors find the reading room, borrow a book, and join a weekend reading circle.',
+  constraints: [
+    'Fictional data only: invented place names, no real people, emails, or accounts',
+    'Fits on a single printed page and reads well on a phone screen',
+    'Plain language at a general-audience reading level',
+    'No external images, fonts, or network requests',
+  ],
+  acceptance: [
+    'Guide covers finding the reading room, borrowing, and the reading circle',
+    'Opening hours and borrowing limits are stated clearly',
+    'A first-time visitor can act on the guide without asking staff',
+    'Tone is warm and welcoming, with no jargon',
+  ],
+  agents: [
+    { name: 'Atlas', role: 'researcher — gathers structure and facts to include' },
+    { name: 'Beacon', role: 'writer — drafts the guide copy' },
+    { name: 'Compass', role: 'reviewer — checks clarity and acceptance criteria' },
+  ],
+  outputs: [
+    {
+      agent: 'Atlas',
+      content: 'Summary: A structure-first draft.\n\nDeliverable: Welcome to Maple Street Community Library. The reading room is on the second floor, past the front desk. We are open Monday to Saturday, 9am to 8pm. Borrow up to five books for three weeks with a free library card. Our weekend reading circle meets Saturdays at 10am in the reading room — just show up.\n\nSelf-check: covers all three topics, hours and limits stated, no jargon.\n\nOpen questions: None.',
+    },
+    {
+      agent: 'Beacon',
+      content: 'Summary: A warm, visitor-first draft.\n\nDeliverable: Welcome to Maple Street Community Library. The reading room is on the second floor, past the front desk. We are open Monday to Saturday, 9am to 8pm. Borrow up to five books for three weeks with a free library card. Our weekend reading circle meets Saturdays at 10am in the reading room — just show up and say hello.\n\nSelf-check: covers all three topics, hours and limits stated, warm tone.\n\nOpen questions: None.',
+    },
+    {
+      agent: 'Compass',
+      content: 'Summary: Review notes rather than a fresh draft.\n\nDeliverable: Both drafts state hours (Mon–Sat 9–8) and the five-book, three-week limit. Missing: where to get a card, and whether the reading circle needs booking. Suggest adding one line for each and a small map description for the stairs and lift.\n\nSelf-check: acceptance criteria 1, 2 and 4 look met; criterion 3 needs the card and booking details.\n\nOpen questions: Is the lift step-free to the second floor?',
+    },
+  ],
+};
+document.getElementById('load-demo-btn').addEventListener('click', () => {
+  const spec = createSpec({ ...DEMO, now: nowIso() });
+  let next = appendLog(createState(spec), 'demo spec loaded (fictional data)', nowIso());
+  for (const output of DEMO.outputs) {
+    next = addOutput(next, { ...output, at: nowIso() });
+  }
+  next = appendLog(next, 'demo outputs collected: ' + DEMO.outputs.length, nowIso());
+  state = next;
+  persist();
+  fillSpecForm(spec);
+  renderAll();
+  specStatus.className = 'status';
+  specStatus.textContent = 'Demo loaded — fictional data only. Try Compare: two outputs are near-identical on purpose.';
+  selectTab('compare', false);
+});
+
+document.getElementById('reset-btn').addEventListener('click', () => {
+  if (!window.confirm('Reset Conductor? This clears the spec, outputs, checklist, and log stored in this browser.')) return;
+  state = null;
+  persist();
+  fillSpecForm(null);
+  specStatus.textContent = '';
+  renderAll();
+  selectTab('spec', false);
+});
+
+/* ---------------- Shared empty state ---------------- */
+function emptyHtml(title, body) {
+  return '<div class="empty"><strong>' + esc(title) + '</strong>' + esc(body)
+    + '<div class="row-actions"><button type="button" class="primary" data-goto="spec">Go to Spec</button>'
+    + '<button type="button" data-load-demo>Load demo</button></div></div>';
+}
+document.addEventListener('click', (event) => {
+  const goto = event.target.closest('[data-goto]');
+  if (goto) selectTab(goto.dataset.goto, false);
+  if (event.target.closest('[data-load-demo]')) document.getElementById('load-demo-btn').click();
+});
+
+/* ---------------- Dispatch tab ---------------- */
+function renderDispatch() {
+  const body = document.getElementById('dispatch-body');
+  if (!state) {
+    body.innerHTML = emptyHtml('No spec yet', 'Save a spec first, and Conductor will generate one prompt per agent.');
+    return;
+  }
+  if (!state.spec.agents.length) {
+    body.innerHTML = emptyHtml('No agents in this spec', 'Add at least one agent in the Spec tab to generate prompts.');
+    return;
+  }
+  body.innerHTML = '<div class="cards">' + state.spec.agents.map((agent, i) =>
+    '<article class="card"><h3>' + esc(agent.name) + '</h3>'
+    + (agent.role ? '<p class="role">' + esc(agent.role) + '</p>' : '')
+    + '<textarea class="mono" readonly aria-label="Dispatch prompt for ' + esc(agent.name) + '" id="prompt-' + i + '">'
+    + esc(buildDispatchPrompt(state.spec, agent)) + '</textarea>'
+    + '<button type="button" class="primary" data-copy-prompt="' + i + '">Copy prompt</button></article>',
+  ).join('') + '</div>';
+  body.querySelectorAll('[data-copy-prompt]').forEach((button) => {
+    button.addEventListener('click', () => {
+      copyText(document.getElementById('prompt-' + button.dataset.copyPrompt).value, button);
+    });
+  });
+}
+
+/* ---------------- Collect tab ---------------- */
+function renderCollect() {
+  const body = document.getElementById('collect-body');
+  if (!state) {
+    body.innerHTML = emptyHtml('No spec yet', 'Save a spec first, then collect each AI’s reply here.');
+    return;
+  }
+  const agentOptions = state.spec.agents.map((agent) =>
+    '<option value="' + esc(agent.name) + '">' + esc(agent.name) + '</option>').join('');
+  const list = state.outputs.length === 0
+    ? '<div class="empty"><strong>No outputs collected yet</strong>Paste the first AI reply above; it will appear here with its agent and time.</div>'
+    : '<div class="cards">' + state.outputs.map((output) =>
+      '<article class="card"><h3>' + esc(output.agent) + '</h3>'
+      + '<p class="meta">' + esc(formatTime(output.at)) + ' · ' + esc(output.id)
+      + ' · fingerprint ' + esc(output.fingerprint ?? '') + '</p>'
+      + (output.sourceUrl
+        ? '<p class="meta">Source: <a href="' + esc(output.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(output.sourceUrl) + '</a></p>'
+        : '')
+      + '<p class="content">' + esc(output.content) + '</p>'
+      + '<button type="button" class="small ghost" data-remove-output="' + esc(output.id) + '">Remove output</button></article>',
+    ).join('') + '</div>';
+
+  body.innerHTML =
+    '<form id="collect-form" novalidate>'
+    + '<div class="collect-grid">'
+    + '<label class="field">Agent<span class="hint">Who produced this output?</span>'
+    + '<select id="collect-agent">' + agentOptions + '</select></label>'
+    + '<label class="field">Source URL (optional)<span class="hint">Link to the original conversation, for provenance.</span>'
+    + '<input type="url" id="collect-source" placeholder="Link to the original conversation" autocomplete="off"></label>'
+    + '</div>'
+    + '<label class="field">Output<span class="hint">Paste the AI’s full reply.</span>'
+    + '<textarea id="collect-content" placeholder="Summary: …&#10;&#10;Deliverable: …"></textarea></label>'
+    + '<div class="row-actions"><button type="submit" class="primary">Add output</button></div>'
+    + '<p class="status" id="collect-status" role="status"></p></form>'
+    + '<h3 style="margin:24px 0 12px">Collected (' + state.outputs.length + ')</h3>' + list;
+
+  document.getElementById('collect-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const status = document.getElementById('collect-status');
+    try {
+      const agent = document.getElementById('collect-agent').value;
+      state = addOutput(state, {
+        agent,
+        content: document.getElementById('collect-content').value,
+        sourceUrl: document.getElementById('collect-source').value,
+        at: nowIso(),
+      });
+      state = appendLog(state, 'output collected from ' + agent, nowIso());
+      persist();
+      renderAll();
+      selectTab('collect', false);
+    } catch (error) {
+      status.className = 'status error';
+      status.textContent = error.message;
+    }
+  });
+  body.querySelectorAll('[data-remove-output]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.removeOutput;
+      state = appendLog(
+        { ...state, outputs: state.outputs.filter((output) => output.id !== id) },
+        'output removed: ' + id,
+        nowIso(),
+      );
+      persist();
+      renderAll();
+      selectTab('collect', false);
+    });
+  });
+}
+
+/* ---------------- Compare tab ---------------- */
+function renderCompare() {
+  const body = document.getElementById('compare-body');
+  if (!state) {
+    body.innerHTML = emptyHtml('No spec yet', 'Save a spec and collect outputs to compare them here.');
+    return;
+  }
+  if (state.outputs.length === 0) {
+    body.innerHTML = '<div class="empty"><strong>Nothing to compare yet</strong>Collect at least one output in the Collect tab.'
+      + '<div class="row-actions"><button type="button" class="primary" data-goto="collect">Go to Collect</button></div></div>';
+    return;
+  }
+  const collisions = detectCollisions(state.outputs);
+  const flagged = new Set(collisions.flat());
+  const warning = collisions.length
+    ? '<p class="badge" role="alert">Collision warning: ' + collisions.length
+      + ' near-identical group' + (collisions.length > 1 ? 's' : '')
+      + ' detected — review before publishing.</p>'
+    : '<p class="badge ok">No near-identical outputs detected.</p>';
+  body.innerHTML = '<p style="margin:0 0 16px">' + warning + '</p><div class="cards">'
+    + state.outputs.map((output) =>
+      '<article class="card' + (flagged.has(output.id) ? ' collision' : '') + '">'
+      + '<h3>' + esc(output.agent) + '</h3>'
+      + '<p class="meta">' + esc(formatTime(output.at)) + ' · ' + esc(output.id) + '</p>'
+      + (flagged.has(output.id) ? '<span class="badge">Near-identical to another output</span>' : '')
+      + '<p class="content">' + esc(output.content) + '</p></article>',
+    ).join('') + '</div>';
+}
+
+/* ---------------- Accept tab ---------------- */
+function renderAccept() {
+  const body = document.getElementById('accept-body');
+  if (!state) {
+    body.innerHTML = emptyHtml('No spec yet', 'Save a spec first; its acceptance criteria become this checklist.');
+    return;
+  }
+  const gate = publishGate(state.checklist);
+  const published = state.log.some((entry) => entry.event === 'published');
+  body.innerHTML =
+    '<ul class="checklist">' + state.checklist.map((item) =>
+      '<li><label><input type="checkbox" data-check="' + esc(item.id) + '"'
+      + (item.done ? ' checked' : '') + '><span>' + esc(item.label) + '</span>'
+      + (item.builtin ? '<span class="builtin-tag">Built-in</span>' : '') + '</label></li>',
+    ).join('') + '</ul>'
+    + '<div class="gate' + (gate.ready ? ' ready' : '') + '">'
+    + (gate.ready
+      ? '<p><span class="ready-title">Ready to publish</span><br>Every checklist item is done.'
+        + (published ? ' This run has been marked published.' : '') + '</p>'
+      : '<p><strong>Publish is locked.</strong><br>' + gate.missing.length
+        + ' item' + (gate.missing.length > 1 ? 's' : '') + ' still open: '
+        + esc(gate.missing.join(', ')) + '.</p>')
+    + '<button type="button" class="primary" id="publish-btn"' + (gate.ready && !published ? '' : ' disabled') + '>'
+    + (published ? 'Published' : 'Publish') + '</button></div>';
+
+  body.querySelectorAll('[data-check]').forEach((checkbox) => {
+    checkbox.addEventListener('change', () => {
+      state = { ...state, checklist: toggleCheck(state.checklist, checkbox.dataset.check, checkbox.checked) };
+      persist();
+      renderAll();
+      selectTab('accept', false);
+    });
+  });
+  const publishBtn = document.getElementById('publish-btn');
+  if (publishBtn) {
+    publishBtn.addEventListener('click', () => {
+      if (!publishGate(state.checklist).ready) return;
+      state = appendLog(state, 'published', nowIso());
+      persist();
+      renderAll();
+      selectTab('report', false);
+    });
+  }
+}
+
+/* ---------------- Report tab ---------------- */
+function renderReport() {
+  const body = document.getElementById('report-body');
+  if (!state) {
+    body.innerHTML = emptyHtml('No spec yet', 'Save a spec first; the Markdown report is generated from your run.');
+    return;
+  }
+  const report = exportReport(state);
+  body.innerHTML = '<pre class="report mono" id="report-pre">' + esc(report) + '</pre>'
+    + '<div class="row-actions"><button type="button" class="primary" id="copy-report-btn">Copy Markdown</button>'
+    + '<button type="button" id="download-report-btn">Download .md</button></div>';
+  document.getElementById('copy-report-btn').addEventListener('click', (event) => {
+    copyText(report, event.currentTarget);
+  });
+  document.getElementById('download-report-btn').addEventListener('click', () => {
+    const slug = state.spec.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'conductor';
+    const blob = new Blob([report], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = slug + '-report.md';
+    link.click();
+    URL.revokeObjectURL(url);
+  });
+}
+
+function renderAll() {
+  renderDispatch();
+  renderCollect();
+  renderCompare();
+  renderAccept();
+  renderReport();
+}
+
+/* ---------------- Init ---------------- */
+fillSpecForm(state?.spec ?? null);
+renderAll();
+selectTab('spec', false);
+</script>
+</body>
+</html>
