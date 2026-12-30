@@ -1,0 +1,16 @@
+# Dependencies (Conductor has none, but keep tooling output out)
+node_modules/
+
+# Local run state / reports generated while using Conductor
+*.state.json
+*-report.md
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Logs
+*.log
