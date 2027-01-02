@@ -176,3 +176,7 @@ zero dependencies, no network calls, no CDN, fictional demo data only, and
 ## License
 
 [MIT](LICENSE)
+
+### Review integrity
+
+Collecting or removing an output resets the acceptance checklist: earlier approvals cannot mark changed work as published. A run needs at least one output, and the Markdown report includes each full output as literal text. Existing stored outputs and logs are preserved; legacy checklist approvals must be rechecked once. Source links accept HTTP(S) only.

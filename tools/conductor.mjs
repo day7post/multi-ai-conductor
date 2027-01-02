@@ -10,8 +10,7 @@ import { readFileSync } from 'node:fs';
 import {
   createSpec,
   buildDispatchPrompt,
-  createState,
-  createChecklist,
+  restoreRun,
   exportReport,
 } from '../src/core.mjs';
 
@@ -110,15 +109,7 @@ function commandReport(statePath) {
   if (data.spec.id) spec = { ...spec, id: data.spec.id };
   if (data.spec.createdAt) spec = { ...spec, createdAt: data.spec.createdAt };
 
-  const base = createState(spec);
-  const state = {
-    spec,
-    outputs: Array.isArray(data.outputs) ? data.outputs : base.outputs,
-    checklist: Array.isArray(data.checklist) && data.checklist.length > 0
-      ? data.checklist
-      : createChecklist(spec),
-    log: Array.isArray(data.log) ? data.log : base.log,
-  };
+  const state = restoreRun({ ...data, spec });
   console.log(exportReport(state));
 }
 

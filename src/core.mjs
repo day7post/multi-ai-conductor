@@ -153,6 +153,76 @@ export function buildDispatchPrompt(spec, agent) {
   ].join('\n');
 }
 
+function sourceLink(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return '';
+    return url.href.replace(/[()]/g, v => v === '(' ? '%28' : '%29');
+  } catch { return ''; }
+}
+function nextOutputNumber(state) {
+  const ids = (state.outputs ?? []).map(o => o.id).concat(
+    (state.log ?? []).map(e => String(e.event).match(/^output removed: (out-\d+)$/)?.[1]));
+  let next = Number.isSafeInteger(state.nextOutputNumber) && state.nextOutputNumber > 0 ? state.nextOutputNumber : 1;
+  for (const id of ids) next=Math.max(next,(Number(/^out-(\d+)$/.exec(id ?? '')?.[1])||0)+1);
+  return next;
+}
+function invalidateReview(state) {
+  return { ...state, checklist:createChecklist(state.spec),
+    reviewRevision:(state.reviewRevision ?? 0)+1, publishedRevision:null };
+}
+export function removeOutput(state, id) {
+  if (!state.outputs.some(output => output.id === id)) throw new RangeError('unknown output');
+  return invalidateReview({ ...state, nextOutputNumber:nextOutputNumber(state),
+    outputs:state.outputs.filter(output=>output.id!==id) });
+}
+export function runGate(state) {
+  const required = createChecklist(state.spec);
+  const missing = required.filter(item => !state.checklist?.some(check =>
+    check.id === item.id && check.done === true)).map(item=>item.id);
+  if (!state.outputs?.length) missing.unshift('collect-output');
+  return { ready:missing.length === 0, missing };
+}
+export function isPublished(state) {
+  return Number.isSafeInteger(state.publishedRevision) &&
+    state.publishedRevision === state.reviewRevision && runGate(state).ready;
+}
+export function setReviewCheck(state, id, done) {
+  const checklist = toggleCheck(state.checklist,id,done);
+  const changed = checklist.some((item,i)=>item.done!==state.checklist[i].done);
+  if (!changed) return state;
+  return { ...state, checklist, publishedRevision:null,
+    reviewRevision:(state.reviewRevision??0)+(isPublished(state)?1:0) };
+}
+export function markPublished(state, at) {
+  if (!runGate(state).ready) throw new Error('Review incomplete');
+  if (isPublished(state)) return state;
+  return appendLog({ ...state, publishedRevision:state.reviewRevision },
+    'published revision ' + state.reviewRevision, at);
+}
+export function restoreRun(data) {
+  const state = { ...data, outputs:Array.isArray(data.outputs)?data.outputs:[],
+    log:Array.isArray(data.log)?data.log:[] };
+  state.nextOutputNumber = nextOutputNumber(state);
+  if (!Number.isSafeInteger(data.reviewRevision)) {
+    state.reviewRevision=0; state.publishedRevision=null;
+    state.checklist=createChecklist(state.spec);
+  } else {
+    state.checklist=createChecklist(state.spec).map(item=>({
+      ...item,done:Array.isArray(data.checklist)&&data.checklist.some(c=>c.id===item.id&&c.done===true) }));
+  }
+  return state;
+}
+function fencedOutput(content) {
+  const text = String(content ?? '');
+  let longest=2;
+  for (const m of text.matchAll(/\x60+/g)) longest=Math.max(longest,m[0].length);
+  const fence = '\x60'.repeat(longest+1);
+  return fence+'text\n'+text+'\n'+fence;
+}
+
 /**
  * Append a collected output to the state. Returns a new state;
  * the input state is never mutated.
@@ -169,15 +239,18 @@ export function addOutput(state, { agent, content, sourceUrl = '', at } = {}) {
   if (cleanContent.trim() === '') {
     throw new TypeError('content must be a non-empty string');
   }
+  const source = sourceLink(sourceUrl);
+  if (String(sourceUrl ?? "").trim() && !source) throw new TypeError("sourceUrl must be an HTTP(S) URL without credentials");
+  const number = nextOutputNumber(state);
   const output = {
-    id: `out-${state.outputs.length + 1}`,
+    id: 'out-' + number,
     agent: cleanAgent,
     content: cleanContent,
-    sourceUrl: String(sourceUrl ?? '').trim(),
+    sourceUrl: source,
     at: at ?? null,
     fingerprint: fingerprintOf(cleanContent),
   };
-  return { ...state, outputs: [...state.outputs, output] };
+  return invalidateReview({ ...state, outputs: [...state.outputs, output], nextOutputNumber:number+1 });
 }
 
 /**
@@ -270,6 +343,9 @@ export function createState(spec) {
   return {
     spec,
     outputs: [],
+    nextOutputNumber: 1,
+    reviewRevision: 0,
+    publishedRevision: null,
     checklist: createChecklist(spec),
     log: [],
   };
@@ -297,7 +373,7 @@ export function exportReport(state) {
   const checklist = state.checklist ?? [];
   const log = state.log ?? [];
   const collisions = detectCollisions(outputs);
-  const gate = publishGate(checklist);
+  const gate = runGate(state);
   const agentById = new Map(outputs.map((output) => [output.id, output.agent]));
 
   const lines = [
@@ -332,10 +408,12 @@ export function exportReport(state) {
   } else {
     for (const output of outputs) {
       const when = output.at ? ` · ${output.at}` : '';
-      const source = output.sourceUrl ? ` · [source](${output.sourceUrl})` : '';
+      const safe = sourceLink(output.sourceUrl);
+      const source = safe ? ' · [source]('+safe+')' : '';
       lines.push(`### ${output.agent}${when}${source}`, '');
       lines.push(`- id: \`${output.id}\``);
       lines.push(`- fingerprint: \`${output.fingerprint ?? fingerprintOf(output.content ?? '')}\``);
+      lines.push('',fencedOutput(output.content));
       lines.push('');
     }
   }
@@ -368,7 +446,7 @@ export function exportReport(state) {
 
   lines.push('## Publish status', '');
   lines.push(gate.ready
-    ? 'Ready to publish: every checklist item is done.'
+    ? (isPublished(state) ? 'Published: current reviewed revision.' : 'Ready to publish: every checklist item is done.')
     : `Not ready to publish. Missing: ${gate.missing.map((id) => `\`${id}\``).join(', ')}.`);
   lines.push('');
 
