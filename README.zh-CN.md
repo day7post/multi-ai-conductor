@@ -1,5 +1,7 @@
 # Conductor
 
+**[在线体验](https://day7post.github.io/multi-ai-conductor/)** · 点击 Load demo 载入虚构数据，体验验收门禁。
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node >= 18](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-zero-success.svg)](#快速开始)
